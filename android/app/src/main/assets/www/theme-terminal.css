@@ -370,3 +370,7 @@ html[data-theme="terminal"] body.e-ink .fill::after,
 html[data-theme="terminal"] body.e-ink .w-media .play,
 html[data-theme="terminal"] body.e-ink input[type="range"]::-webkit-slider-thumb { box-shadow: none; }
 html[data-theme="terminal"] body.e-ink .art-wrap::after { display: none; }
+/* an e-ink screen redraws on every blink: the cursor and the clock's colon stay still there too */
+html[data-theme="terminal"] body.e-ink .clock .colon,
+html[data-theme="terminal"] body.e-ink .date::after,
+html[data-theme="terminal"] body.e-ink .art-ph::before { animation: none; }

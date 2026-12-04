@@ -94,6 +94,8 @@ test('the terminal theme drops its scanlines, vignette and glow on e-ink, and id
   expect(pseudo).toEqual(['none', 'none']);
   await expect(page.locator('.w-stat').first()).toHaveCSS('text-shadow', 'none');
   await expect(page.locator('.clock .colon')).toHaveCSS('animation-name', 'none');
+  // the block cursor after the date stays still too: an e-ink screen redraws on every blink
+  expect(await page.locator('.date').first().evaluate((n) => getComputedStyle(n, '::after').animationName)).toBe('none');
   await page.evaluate(() => document.body.classList.add('dimmed'));
   expect(await page.evaluate(() => getComputedStyle(document.body, '::after').opacity)).toBe('0.65');
 });
