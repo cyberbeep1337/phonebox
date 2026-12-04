@@ -195,10 +195,26 @@ test('on the night screen the Wake button wears the night colours and drifts wit
   const night = await button(page).evaluate((b) => [getComputedStyle(b).backgroundColor, getComputedStyle(b).color]);
   expect(night[0]).not.toBe(day);
   expect(night).toEqual(['rgba(0, 0, 0, 0)', 'rgb(74, 58, 51)']);
+  // pixel shift on: the button moves by the night clock's offset
+  const before = await page.locator('#wake').boundingBox();
   await page.evaluate(() => {
     document.body.classList.add('shifted');
     document.documentElement.style.setProperty('--night-x', '4vmin');
     document.documentElement.style.setProperty('--night-y', '-3vmin');
   });
-  await expect.poll(() => page.locator('#wake').evaluate((w) => getComputedStyle(w).transform)).not.toBe('none');
+  // CSS transitions run on real time, not the test's clock: measure where it ends up
+  await page.addStyleTag({ content: '#wake { transition: none !important; }' });
+  const vmin = await page.evaluate(() => Math.min(innerWidth, innerHeight) / 100);
+  const after = await page.locator('#wake').boundingBox();
+  expect(after.x - before.x).toBeCloseTo(4 * vmin, 0);
+  expect(after.y - before.y).toBeCloseTo(-3 * vmin, 0);
+});
+
+test('in the White theme the night Wake button is still in the night colours', async ({ page }) => {
+  await open(page, { unreachableNight: true, unreachableNightDelayMin: 1 });
+  await page.evaluate(() => { document.body.dataset.theme = 'white'; });
+  await page.clock.runFor(61_000);
+  await expect(page.locator('body')).toHaveClass(/(^|\s)night($|\s)/);
+  const night = await button(page).evaluate((b) => [getComputedStyle(b).backgroundColor, getComputedStyle(b).color]);
+  expect(night).toEqual(['rgba(0, 0, 0, 0)', 'rgb(74, 58, 51)']);
 });

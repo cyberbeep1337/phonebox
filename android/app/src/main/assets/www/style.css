@@ -316,8 +316,9 @@ body.offline #offline { display: flex; align-items: center; gap: 5px; }
 body.night #wake { z-index: 31; }
 /* on the night screen (and AOD) the button stays usable but wears the night colours, and drifts with the night clock
    when pixel shift is on: a bright pill in one place all night would mark an OLED screen (#1275) */
-body.night #wake button { background: transparent; border-color: #2a211d; color: #4a3a33; font-weight: 500; }
-body.night #wake .note { background: transparent; border-color: #2a211d; color: #4a3a33; }
+/* html in front: the White theme's own rules for these come later with the same weight */
+html body.night #wake button { background: transparent; border-color: #2a211d; color: #4a3a33; font-weight: 500; }
+html body.night #wake .note { background: transparent; border-color: #2a211d; color: #4a3a33; }
 body.night.shifted #wake { transform: translate(var(--night-x, 0), var(--night-y, 0)); transition: transform 3s ease; }
 #wake[hidden] { display: none; }
 #wake button { min-height: 44px; padding: 0 18px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .1); color: var(--text); font-size: 14px; font-weight: 600; }
