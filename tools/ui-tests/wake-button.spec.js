@@ -183,3 +183,22 @@ test('the unreachable night screen keeps the Wake the PC control reachable', asy
   await button(page).click();
   expect(await wakes(page)).toEqual(['pc1']);
 });
+
+// #1275: over the night screen (and AOD) the button is still there to wake the PC, but in the night colours instead
+// of a bright pill, and with pixel shift on it drifts with the night clock.
+test('on the night screen the Wake button wears the night colours and drifts with pixel shift', async ({ page }) => {
+  await open(page, { unreachableNight: true, unreachableNightDelayMin: 1 });
+  const day = await button(page).evaluate((b) => getComputedStyle(b).backgroundColor);
+  await page.clock.runFor(61_000);
+  await expect(page.locator('body')).toHaveClass(/(^|\s)night($|\s)/);
+  await expect(button(page)).toBeVisible();
+  const night = await button(page).evaluate((b) => [getComputedStyle(b).backgroundColor, getComputedStyle(b).color]);
+  expect(night[0]).not.toBe(day);
+  expect(night).toEqual(['rgba(0, 0, 0, 0)', 'rgb(74, 58, 51)']);
+  await page.evaluate(() => {
+    document.body.classList.add('shifted');
+    document.documentElement.style.setProperty('--night-x', '4vmin');
+    document.documentElement.style.setProperty('--night-y', '-3vmin');
+  });
+  await expect.poll(() => page.locator('#wake').evaluate((w) => getComputedStyle(w).transform)).not.toBe('none');
+});

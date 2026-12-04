@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Night screen and AOD: the Wake button (shown while the computer can't be reached) wears the night screen's dim
+  colours instead of a bright pill, and drifts with the night clock when pixel shift is on, so it doesn't mark an OLED
+  screen over a night. It stays there to wake the computer (#1275, report by
+  [KaMilkshine233](https://github.com/KaMilkshine233)).
 - Wallpaper: a phone that starts before it can reach the computer (on Wi-Fi, often) shows the wallpaper once it can,
   instead of a black background until the picture is changed. The panel loads the picture first, draws it once it
   arrived, and tries again after 5 seconds, then later each time, up to every 5 minutes (#1266, report by
