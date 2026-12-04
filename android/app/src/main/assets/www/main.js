@@ -239,7 +239,14 @@ export const chime = (volume, tone = false) => {
     // that takes seconds (a browser waiting for a tap) drops the chime; it would ring long after its moment.
     clearTimeout(chimeIdle);
     const asked = performance.now();
-    const resumed = () => { if (performance.now() - asked < 3000) play(CHIME_RESUME_LEAD); };
+    const resumed = () => {
+      if (performance.now() - asked < 3000) { play(CHIME_RESUME_LEAD); return; }
+      // dropped: let the output sleep again, as it would have after the chime
+      clearTimeout(chimeIdle);
+      chimeIdle = setTimeout(() => {
+        try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
+      }, 1000);
+    };
     const r = ctx.resume();
     if (r && r.then) r.then(resumed, () => {}); else resumed();
   } catch (_) {}

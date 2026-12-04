@@ -296,6 +296,27 @@ test('a chime on the resumed audio output waits for the resume and starts later,
   expect(await page.evaluate(() => window.__audio.state)).toBe('suspended');
 });
 
+// A resume that takes over 3 s (a browser waiting for a tap) drops the chime, and still lets the output sleep again.
+test('a chime whose resume comes too late is dropped and the output is let go again', async ({ page }) => {
+  await stubAudio(page);
+  await show(page, { focus: 1, break: 1, sound: true });
+  await page.evaluate(async () => (await import('/panel/main.js')).chime(60));
+  await page.clock.fastForward(2000);
+  expect(await page.evaluate(() => window.__audio.state)).toBe('suspended');
+  await page.evaluate(async () => {
+    const audio = window.__audio;
+    window.__tones = [];
+    audio.resume = () => new Promise((done) => { window.__resumed = () => { audio.state = 'running'; done(); }; });
+    (await import('/panel/main.js')).chime(60);
+  });
+  await page.clock.fastForward(3500);
+  await page.evaluate(() => window.__resumed());
+  expect(await tones(page)).toEqual([]);
+  expect(await page.evaluate(() => window.__audio.state)).toBe('running');
+  await page.clock.fastForward(1100);
+  expect(await page.evaluate(() => window.__audio.state)).toBe('suspended');
+});
+
 test('Pomodoro widgets with the same sequence share one timer across pages, and another sequence keeps its own (#741)', async ({ page }) => {
   await page.clock.install({ time: NOON });
   await page.goto('/panel/style.css');
