@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sounds: a chime that plays after a quiet spell (a session finished, a permission prompt, a notification, a timer)
+  is no longer lost on slower phones. The panel lets its audio output sleep between chimes, and a phone can need
+  0.3–0.4 s after waking it before anything is heard; the tones now wait until it has woken and start 0.4 s later.
+  A wake that takes over 3 s drops the chime rather than ringing late (#1279, by [lshegll](https://github.com/lshegll)).
 - Wallpaper: a phone that starts before it can reach the computer (on Wi-Fi, often) shows the wallpaper once it can,
   instead of a black background until the picture is changed. The panel loads the picture first, draws it once it
   arrived, and tries again after 5 seconds, then later each time, up to every 5 minutes (#1266, report by
