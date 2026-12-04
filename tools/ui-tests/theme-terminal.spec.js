@@ -82,6 +82,9 @@ test('the terminal theme stops blinking and drops its scanlines with reduced mot
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await show(page, { theme: 'terminal' });
   await expect(page.locator('.clock .colon')).toHaveCSS('animation-name', 'none');
+  // the dim colon (the blink's off half) too: its own blink rule is more specific
+  await page.locator('.clock .colon').first().evaluate((n) => n.classList.add('dim'));
+  await expect(page.locator('.clock .colon').first()).toHaveCSS('animation-name', 'none');
   expect(await page.locator('.date').first().evaluate((n) => getComputedStyle(n, '::after').animationName)).toBe('none');
   expect(await page.evaluate(() => getComputedStyle(document.documentElement, '::after').display)).toBe('none');
 });

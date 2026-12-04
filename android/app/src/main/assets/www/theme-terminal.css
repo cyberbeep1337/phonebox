@@ -354,6 +354,7 @@ html[data-theme="terminal"] .w .chip { border-radius: 0; background: transparent
 /* ---------- reduced motion: no blinking and no scanlines; e-ink: also no vignette or glow ---------- */
 @media (prefers-reduced-motion: reduce) {
   html[data-theme="terminal"] .clock .colon,
+  html[data-theme="terminal"] .clock .colon.dim,
   html[data-theme="terminal"] .date::after,
   html[data-theme="terminal"] .art-ph::before { animation: none; }
   /* and the scanlines go too, as on e-ink */
@@ -372,5 +373,6 @@ html[data-theme="terminal"] body.e-ink input[type="range"]::-webkit-slider-thumb
 html[data-theme="terminal"] body.e-ink .art-wrap::after { display: none; }
 /* an e-ink screen redraws on every blink: the cursor and the clock's colon stay still there too */
 html[data-theme="terminal"] body.e-ink .clock .colon,
+html[data-theme="terminal"] body.e-ink .clock .colon.dim,
 html[data-theme="terminal"] body.e-ink .date::after,
 html[data-theme="terminal"] body.e-ink .art-ph::before { animation: none; }
