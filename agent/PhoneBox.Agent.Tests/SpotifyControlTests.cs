@@ -211,10 +211,12 @@ public sealed class SpotifyControlTests
 
     // #1283: slow switch shouldn't fall back to plain uris (drops the playlist, #441)
     [Theory]
-    [InlineData(5, false, false)]  // switches after 1.5 s
-    [InlineData(99, false, false)] // never switches
-    [InlineData(99, true, true)]   // paused = stopped, fall back
-    public async Task A_slow_switch_inside_the_playlist_keeps_the_playlist(int looksBeforeSwitch, bool pausesInstead, bool playsAlone)
+    [InlineData(5, false, false, false)]  // switches after 1.5 s
+    [InlineData(99, false, false, false)] // never switches
+    [InlineData(99, true, false, true)]   // paused = stopped, fall back
+    [InlineData(5, false, true, false)]   // was paused, switches after 1.5 s
+    [InlineData(99, false, true, true)]   // was paused and stays paused on the old track
+    public async Task A_slow_switch_inside_the_playlist_keeps_the_playlist(int looksBeforeSwitch, bool pausesInstead, bool pausedBefore, bool playsAlone)
     {
         const string queued = "spotify:track:abcdefghijklmnopqrstuv", previous = "spotify:track:1234567890123456789012";
         using var fixture = new Fixture(manual: true); var plays = new List<string>();
@@ -231,7 +233,7 @@ public sealed class SpotifyControlTests
                 return Json("{\"queue\":[{\"uri\":\"" + queued + "\",\"name\":\"Queued\",\"artists\":[]}]}");
             var switched = looks >= 0 && looks++ >= looksBeforeSwitch;
             return Json("{\"item\":{\"uri\":\"" + (switched ? queued : previous) + "\",\"name\":\"Song\",\"artists\":[]},"
-                + "\"is_playing\":" + (looks > 0 && pausesInstead && !switched ? "false" : "true")
+                + "\"is_playing\":" + (!switched && (pausedBefore || (looks > 0 && pausesInstead)) ? "false" : "true")
                 + ",\"context\":{\"type\":\"playlist\",\"uri\":\"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M\"}}");
         });
         Assert.True((await spotify.Act("play-queued", queued, default)).Ok);

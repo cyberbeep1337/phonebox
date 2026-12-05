@@ -340,11 +340,13 @@ public sealed class SpotifyControl : IDisposable
     /// <summary>How long to wait between looks at what plays after a play request.</summary>
     internal TimeSpan PlayCheckDelay { get; init; } = TimeSpan.FromMilliseconds(300);
 
-    // True if the player stopped after a context play (bad offset, #441). A player that's just slow to switch
-    // is left alone, resending would drop the playlist (#1283).
+    // True if the player stopped after a context play (bad offset, #441), or is still paused on another track
+    // when the looks run out. A player that's just slow to switch is left alone, resending would drop the
+    // playlist (#1283).
     private async Task<bool> Stopped(string id, bool wasPlaying, CancellationToken ct)
     {
         var stops = 0;
+        var paused = false;
         for (var look = 0; look < 10; look++)
         {
             await Task.Delay(PlayCheckDelay, ct);
@@ -353,11 +355,13 @@ public sealed class SpotifyControl : IDisposable
             // a track relinked to another market's copy names the one asked for in linked_from
             if (item is not null && (item["uri"]?.GetValue<string>() == id || item["linked_from"]?["uri"]?.GetValue<string>() == id)) return false;
             // need two in a row, a switch can look stopped for a moment
-            var stopped = item is null || (wasPlaying && now?["is_playing"]?.GetValue<bool?>() != true);
+            paused = now?["is_playing"]?.GetValue<bool?>() != true;
+            var stopped = item is null || (wasPlaying && paused);
             stops = stopped ? stops + 1 : 0;
             if (stops == 2) return true;
         }
-        return false;
+        // was paused and never started: Spotify took the request but ignored the offset
+        return paused;
     }
     private string DeviceQuery() => _config.Get().Controls.SpotifyDevice is { Length: > 0 } id ? "?device_id=" + Uri.EscapeDataString(id) : "";
     public void Dispose() { _http.Dispose(); _tokenGate.Dispose(); _readGate.Dispose(); }
