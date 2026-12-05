@@ -361,7 +361,7 @@ public sealed class SpotifyControl : IDisposable
             if (stops == 2) return true;
         }
         // was paused and never started: Spotify took the request but ignored the offset
-        return paused;
+        return !wasPlaying && paused;
     }
     private string DeviceQuery() => _config.Get().Controls.SpotifyDevice is { Length: > 0 } id ? "?device_id=" + Uri.EscapeDataString(id) : "";
     public void Dispose() { _http.Dispose(); _tokenGate.Dispose(); _readGate.Dispose(); }
