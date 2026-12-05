@@ -53,3 +53,12 @@ test('a check without a connection says Not connected, not to go to desktop sett
   await page.locator('#spotifyConn').getByRole('button', { name: 'Check Spotify connection' }).click();
   await expect(page.locator('#spotifyResult')).toHaveText('Not connected');
 });
+
+// #1283: reconnect note for the library widget
+test('Check names the reconnection the Spotify library widget needs', async ({ page }) => {
+  await openSpotify(page, { connected: true, current: null, queue: [], libraryReconnect: true });
+  await expect(page.locator('#spotifyLibraryNote')).toBeHidden();
+  await page.locator('#spotifyConn').getByRole('button', { name: 'Check Spotify connection' }).click();
+  await expect(page.locator('#spotifyResult')).toHaveText('Connected');
+  await expect(page.locator('#spotifyLibraryNote')).toHaveText(/Press Connect Spotify once more/);
+});

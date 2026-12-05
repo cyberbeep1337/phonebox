@@ -886,16 +886,17 @@ integrationWidget('obs-camera', 'OBS virtual camera', 'obs', (root,data,send)=>{
 });
 // Spotify's image server only (the agent passes nothing else); the phone loads covers itself while the option is on.
 const SPOTIFY_COVER = /^https:\/\/i\.scdn\.co\/image\/[A-Za-z0-9]+$/;
+function spotifyCover(url, o) {
+  if (o.covers === false) return null; // no cover column at all: more room for the titles
+  const c = h('span','sq-cover');
+  if (SPOTIFY_COVER.test(url || '')) {
+    const img = h('img'); img.alt = ''; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
+    img.onerror = () => img.remove(); img.src = url; c.append(img);
+  }
+  return c;
+}
 integrationWidget('media-queue', 'Spotify queue', 'spotify/state', (root,data,send,o)=>{
-  const cover = (url) => {
-    if (o.covers === false) return null; // no cover column at all: more room for the titles
-    const c = h('span','sq-cover');
-    if (SPOTIFY_COVER.test(url || '')) {
-      const img = h('img'); img.alt = ''; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-      img.onerror = () => img.remove(); img.src = url; c.append(img);
-    }
-    return c;
-  };
+  const cover = url => spotifyCover(url, o);
   const text = (name, artist) => h('div','sq-txt', h('div','sq-name',name || ''), artist ? h('div','sq-artist',artist) : null);
   const cur = data.current;
   root.classList.add('sq');
@@ -933,6 +934,58 @@ integrationWidget('plex-queue', 'Plex queue', 'plex/state', (root,data,send)=>{
     root.append(b);
   }
 });
+// Spotify library (#1283)
+const spotifyLibraryText = text => ({
+  'Add a Spotify library widget to an enabled page': t('w.spl.noWidget'), 'Reconnect Spotify to allow playlists': t('w.spl.reconnect'),
+  'Spotify lists the tracks only of playlists you own or collaborate on': t('w.spl.notOwn'),
+  'That item is no longer available; refresh the list': t('w.spl.gone'),
+})[text] || text;
+W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
+  box.classList.add('control-deck'); box.append(h('div', 'w-title', o.title || en('Spotify library')));
+  const tabs = h('div', 'spl-tabs'), root = h('div', 'deck-list sq'); box.append(tabs, root);
+  let alive = true, view = 'playlists', playlist = null, items = [], page = 0, more = false, note = '', failed = 0, seq = 0;
+  const tab = (name, label) => { const b = button(label, () => { playlist = null; open(name); }); tabs.append(b); return [name, b]; };
+  const tabButtons = [tab('playlists', t('w.spl.playlists')), tab('liked', t('w.spl.liked'))];
+  const text = item => h('div', 'sq-txt', h('div', 'sq-name', item.name || ''), item.artist ? h('div', 'sq-artist', item.artist) : null);
+  const play = (action, args) => { haptic(); integrationCommand('spotify/action/' + action, args).catch(e => toast(spotifyLibraryText(e?.message) || tp('The computer did not answer'), 'err')); };
+  async function load(next) {
+    const mine = ++seq;
+    try {
+      const q = new URLSearchParams({ view: playlist ? 'playlist' : view, page: String(next) });
+      if (playlist) q.set('id', playlist.id);
+      const data = await api('/controls/spotify/library?' + q, 'GET', 20000);
+      if (!alive || mine !== seq) return;
+      failed = 0;
+      if (!data.connected || data.reconnect) { items = []; more = false; note = spotifyLibraryText(data.error) || tp('Connect this integration in desktop settings'); }
+      else { items = next === 0 ? data.items || [] : items.concat(data.items || []); page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; }
+      render();
+    } catch (error) { if (alive && mine === seq) { failed = Date.now(); if (!items.length) empty(root, error.message || 'Integration is unavailable'); } }
+  }
+  function open(name) { view = name; items = []; page = 0; more = false; note = ''; root.replaceChildren(); render(); load(0); }
+  function render() {
+    for (const [name, b] of tabButtons) b.classList.toggle('selected', !playlist && name === view);
+    const nodes = [];
+    if (playlist) {
+      const back = h('button', 'sq-item spl-back', h('span', 'spl-arrow', '‹'), text(playlist));
+      back.type = 'button'; back.setAttribute('aria-label', t('w.spl.back')); back.onclick = () => { playlist = null; open('playlists'); };
+      nodes.push(back, button(t('w.spl.playAll'), () => play('play-playlist', { id: playlist.id })));
+    }
+    if (note || !items.length) nodes.push(h('div', 'deck-empty', note || t('w.spl.empty')));
+    for (const item of items) {
+      const b = h('button', 'sq-item', spotifyCover(item.image, o), text(item));
+      b.type = 'button'; b.setAttribute('aria-label', item.name + (item.artist ? ' · ' + item.artist : ''));
+      // tap a playlist to open it, a track to play it
+      b.onclick = view === 'playlists' && !playlist ? () => { haptic(); playlist = item; open('playlists'); }
+        : () => play('play-track', playlist ? { id: item.id, playlist: playlist.id } : { id: item.id });
+      nodes.push(b);
+    }
+    if (more) { const m = button(t('w.spl.more'), () => load(page + 1)); m.classList.add('spl-more'); nodes.push(m); }
+    root.replaceChildren(...nodes);
+  }
+  open('playlists');
+  // retry failed reads after 10 s
+  return { update() { if (alive && failed && Date.now() - failed > 10000) { failed = 0; load(0); } }, destroy() { alive = false; } };
+} };
 integrationWidget('media-favorites', 'Spotify favorites', 'spotify/state', (root,data,send)=>{
   root.append(h('div','deck-track',data.current?.name || t('w.nothingPlaying')),h('div','deck-caption',data.current?.artist || ''));
   const b=button(tp('Save to library'),()=>send('favorite'));b.disabled=!data.current?.id;root.append(b);

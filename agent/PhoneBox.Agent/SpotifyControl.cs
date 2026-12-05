@@ -8,9 +8,10 @@ using System.Text.Json.Nodes;
 namespace PhoneBox.Agent;
 
 /// <summary>Spotify PKCE and refresh credentials remain on this computer. There is no browser login during polling.</summary>
-public sealed class SpotifyControl : IDisposable
+public sealed partial class SpotifyControl : IDisposable
 {
-    private sealed record Token(string ClientId, string Access, string Refresh, long Expires);
+    // Scope is null for tokens saved before we stored it
+    private sealed record Token(string ClientId, string Access, string Refresh, long Expires, string? Scope = null);
     private sealed record Pending(string State, string Verifier, string ClientId, long Expires);
     private readonly ConfigStore _config;
     private readonly AgentEndpoint _endpoint;
@@ -48,7 +49,9 @@ public sealed class SpotifyControl : IDisposable
         {
             ["client_id"] = client, ["response_type"] = "code", ["redirect_uri"] = RedirectUri, ["state"] = pending.State,
             ["code_challenge_method"] = "S256", ["code_challenge"] = Base64(SHA256.HashData(Encoding.ASCII.GetBytes(pending.Verifier))),
-            ["scope"] = "user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-modify",
+            // only ask for library scopes when the widget is in use (#1283)
+            ["scope"] = "user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-modify"
+                + (LibraryShown(_config.Get()) ? " " + LibraryScopes : ""),
         };
         return "https://accounts.spotify.com/authorize?" + string.Join('&', query.Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value)));
     }
@@ -77,7 +80,7 @@ public sealed class SpotifyControl : IDisposable
     {
         lock (_gate) { Interlocked.Increment(ref _generation); _snapshot = null; Interlocked.Exchange(ref _retryAt, 0); }
     }
-    private async Task<Token> TokenRequest(Dictionary<string, string> fields, string client, string oldRefresh, CancellationToken ct)
+    private async Task<Token> TokenRequest(Dictionary<string, string> fields, string client, string oldRefresh, CancellationToken ct, string? oldScope = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://accounts.spotify.com/api/token") { Content = new FormUrlEncodedContent(fields) };
         using var response = await _http.SendAsync(request, ct);
@@ -88,7 +91,9 @@ public sealed class SpotifyControl : IDisposable
         if (string.IsNullOrWhiteSpace(access)) throw new IOException("Spotify returned no access token");
         var refresh = root.TryGetProperty("refresh_token", out var r) && r.ValueKind == JsonValueKind.String && r.GetString() is { Length: > 0 } nextRefresh ? nextRefresh : oldRefresh;
         var seconds = root.TryGetProperty("expires_in", out var e) && e.TryGetInt32(out var value) ? Math.Clamp(value, 30, 86400) : 3600;
-        return new(client, access, refresh, Now + seconds * 1000L);
+        // refresh can omit scope, keep the old one
+        var scope = root.TryGetProperty("scope", out var sc) && sc.ValueKind == JsonValueKind.String ? sc.GetString() : oldScope;
+        return new(client, access, refresh, Now + seconds * 1000L, scope);
     }
     private void Save(Token token)
     {
@@ -133,7 +138,7 @@ public sealed class SpotifyControl : IDisposable
             if (!force && (_token.Expires == 0 || _token.Expires - Now > 60_000)) return _token.Access;
             if (_token.Refresh.Length == 0 || client.Length == 0) return null;
             var refreshed = await TokenRequest(new() { ["grant_type"] = "refresh_token", ["refresh_token"] = _token.Refresh,
-                ["client_id"] = client }, client, _token.Refresh, ct);
+                ["client_id"] = client }, client, _token.Refresh, ct, _token.Scope);
             Save(refreshed); return refreshed.Access;
         }
         finally { _tokenGate.Release(); }
@@ -204,6 +209,8 @@ public sealed class SpotifyControl : IDisposable
                     value = new() { ["connected"] = true, ["current"] = TrackOf(playing?["item"]), ["playing"] = playing?["is_playing"]?.DeepClone(),
                         ["queue"] = new JsonArray((queue?["queue"] as JsonArray ?? []).Take(30).Select(TrackOf).ToArray()) };
                     context = ContextUri(playing?["context"]?["uri"]);
+                    // settings shows a reconnect note
+                    if (LibraryShown(_config.Get()) && LibraryAllowed() == false) value["libraryReconnect"] = true;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException)
@@ -287,7 +294,7 @@ public sealed class SpotifyControl : IDisposable
 
     internal static bool PlaybackUri(string value) => System.Text.RegularExpressions.Regex.IsMatch(value,
         @"\Aspotify:(?:track|episode|playlist|album):[A-Za-z0-9]{22}\z");
-    public async Task<DeckResult> Act(string action, string? id, CancellationToken ct)
+    public async Task<DeckResult> Act(string action, string? id, CancellationToken ct, string? playlist = null)
     {
         try
         {
@@ -329,6 +336,10 @@ public sealed class SpotifyControl : IDisposable
                     ? new JsonObject { ["uris"] = new JsonArray(configured.Target) }
                     : new JsonObject { ["context_uri"] = configured.Target };
                 await Request(HttpMethod.Put, "me/player/play" + DeviceQuery(), body, ct);
+            }
+            else if (action is "play-playlist" or "play-track")
+            {
+                if (await PlayFromLibrary(action, id, playlist, ct) is { } refused) return refused;
             }
             else return new(false, "Unknown Spotify control");
             _snapshot = null; return new(true);
