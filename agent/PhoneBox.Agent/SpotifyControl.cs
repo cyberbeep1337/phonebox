@@ -219,12 +219,12 @@ public sealed partial class SpotifyControl : IDisposable
                     value = new() { ["connected"] = true, ["current"] = TrackOf(playing?["item"]), ["playing"] = playing?["is_playing"]?.DeepClone(),
                         ["queue"] = new JsonArray((queue?["queue"] as JsonArray ?? []).Take(30).Select(TrackOf).ToArray()) };
                     context = ContextUri(playing?["context"]?["uri"]);
-                    // settings shows a reconnect note
-                    if (LibraryShown(_config.Get()) && LibraryAllowed() == false) value["libraryReconnect"] = true;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException)
                 { value = new() { ["connected"] = false, ["error"] = ex is IOException ? ex.Message : "Spotify is unavailable" }; }
+                // settings shows a reconnect note, also while the player requests fail
+                if (LibraryShown(_config.Get()) && LibraryAllowed() == false) value["libraryReconnect"] = true;
                 var unchanged = CurrentAuth() == auth;
                 lock (_gate)
                 {

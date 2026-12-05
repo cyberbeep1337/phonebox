@@ -407,6 +407,19 @@ public sealed class SpotifyControlTests
     }
 
     [Fact]
+    public async Task TheReconnectNoteShowsWhileSpotifyIsRateLimited()
+    {
+        using var fixture = new Fixture(library: true);
+        using var spotify = fixture.Create(r => Task.FromResult(r.RequestUri!.Host == "accounts.spotify.com"
+            ? Json("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":3600,\"scope\":\"user-modify-playback-state\"}")
+            : new HttpResponseMessage((HttpStatusCode)429)));
+        Assert.True(await spotify.Complete(QueryHelpers.ParseQuery(new Uri(spotify.Begin()).Query)["state"].ToString(), "code", default));
+        var state = await spotify.Snapshot(default);
+        Assert.False(state["connected"]!.GetValue<bool>());
+        Assert.True(state["libraryReconnect"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task PagesAreCappedAndCarryOnlyIdsNamesArtistsAndCovers()
     {
         using var fixture = new Fixture(manual: true, library: true); var asked = new List<string>();
