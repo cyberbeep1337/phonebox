@@ -39,9 +39,9 @@ public sealed partial class SpotifyControl : IDisposable
     internal SpotifyControl(ConfigStore config, AgentEndpoint endpoint, HttpClient http)
     {
         _config = config; _endpoint = endpoint; _http = http;
-        _sweep = new Timer(_ => SweepLibrary(), null, LibrarySweep, LibrarySweep);
+        _sweep = new System.Threading.Timer(_ => SweepLibrary(), null, LibrarySweep, LibrarySweep);
     }
-    private readonly Timer _sweep;
+    private readonly System.Threading.Timer _sweep;
     // tests move it forward
     internal long ClockSkew;
     private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ClockSkew;
