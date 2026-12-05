@@ -285,6 +285,20 @@ test('Spotify library asks to reconnect when the account has not allowed playlis
   await expect(page.locator('.spl-tabs .deck-button').first()).toHaveText('Çalma listeleri');
 });
 
+test('Spotify library retries an error the agent answered and rereads a list left open',async({page})=>{
+  await page.clock.install();
+  await show(page,'spotify-library',{},{w:6,h:6});
+  await expect(page.getByRole('button',{name:'Desk focus · You',exact:true})).toBeVisible();
+  await page.evaluate(()=>{window.down=true;const orig=window.fetch.bind(window);window.fetch=(url,init)=>String(url).includes('/controls/spotify/library')&&window.down
+    ?Promise.resolve(Response.json({connected:false,error:'Spotify is unavailable'})):orig(url,init);});
+  // reread after 10 min
+  await page.clock.fastForward(11*60000);
+  await expect(page.locator('.w .deck-empty')).toHaveText('Spotify is unavailable');
+  await page.evaluate(()=>{window.down=false;});
+  await page.clock.fastForward(31000);
+  await expect(page.getByRole('button',{name:'Desk focus · You',exact:true})).toBeVisible();
+});
+
 test('Plex queue shows the track and what is next without covers, and starts an item by id',async({page})=>{
   await show(page,'plex-queue');
   await expect(page.locator('.sq-now .sq-label')).toHaveText('Now playing');

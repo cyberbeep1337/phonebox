@@ -943,23 +943,34 @@ const spotifyLibraryText = text => ({
 W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
   box.classList.add('control-deck'); box.append(h('div', 'w-title', o.title || en('Spotify library')));
   const tabs = h('div', 'spl-tabs'), root = h('div', 'deck-list sq'); box.append(tabs, root);
-  let alive = true, view = 'playlists', playlist = null, items = [], page = 0, more = false, note = '', failed = 0, seq = 0;
+  let alive = true, view = 'playlists', playlist = null, items = [], page = 0, more = false, note = '', stamp = 0, wait = 0, seq = 0;
   const tab = (name, label) => { const b = button(label, () => { playlist = null; open(name); }); tabs.append(b); return [name, b]; };
   const tabButtons = [tab('playlists', t('w.spl.playlists')), tab('liked', t('w.spl.liked'))];
   const text = item => h('div', 'sq-txt', h('div', 'sq-name', item.name || ''), item.artist ? h('div', 'sq-artist', item.artist) : null);
   const play = (action, args) => { haptic(); integrationCommand('spotify/action/' + action, args).catch(e => toast(spotifyLibraryText(e?.message) || tp('The computer did not answer'), 'err')); };
-  async function load(next) {
-    const mine = ++seq;
+  const query = n => {
+    const q = new URLSearchParams({ view: playlist ? 'playlist' : view, page: String(n) });
+    if (playlist) q.set('id', playlist.id);
+    return api('/controls/spotify/library?' + q, 'GET', 20000);
+  };
+  // again: reload pages 0..next in place, so the list stays as it is
+  async function load(next, again) {
+    const mine = ++seq; wait = 0;
     try {
-      const q = new URLSearchParams({ view: playlist ? 'playlist' : view, page: String(next) });
-      if (playlist) q.set('id', playlist.id);
-      const data = await api('/controls/spotify/library?' + q, 'GET', 20000);
-      if (!alive || mine !== seq) return;
-      failed = 0;
-      if (!data.connected || data.reconnect) { items = []; more = false; note = spotifyLibraryText(data.error) || tp('Connect this integration in desktop settings'); }
-      else { items = next === 0 ? data.items || [] : items.concat(data.items || []); page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; }
+      let data = null, list = next === 0 || again ? [] : items;
+      for (let n = again ? 0 : next; n <= next; n++) {
+        data = await query(n);
+        if (!alive || mine !== seq) return;
+        if (!data.connected || data.reconnect) break;
+        list = list.concat(data.items || []);
+      }
+      stamp = Date.now();
+      if (!data.connected || data.reconnect) {
+        items = []; more = false; note = spotifyLibraryText(data.error) || tp('Connect this integration in desktop settings');
+        wait = data.reconnect ? 60000 : 30000;
+      } else { items = list; page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; wait = 600000; }
       render();
-    } catch (error) { if (alive && mine === seq) { failed = Date.now(); if (!items.length) empty(root, error.message || 'Integration is unavailable'); } }
+    } catch (error) { if (alive && mine === seq) { stamp = Date.now(); wait = 10000; if (!items.length) empty(root, error.message || 'Integration is unavailable'); } }
   }
   function open(name) { view = name; items = []; page = 0; more = false; note = ''; root.replaceChildren(); render(); load(0); }
   function render() {
@@ -983,8 +994,8 @@ W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
     root.replaceChildren(...nodes);
   }
   open('playlists');
-  // retry failed reads after 10 s
-  return { update() { if (alive && failed && Date.now() - failed > 10000) { failed = 0; load(0); } }, destroy() { alive = false; } };
+  // retry errors (10-60 s), reread a shown list every 10 min so taps stay inside the agent's 15 min window
+  return { update() { if (alive && wait && Date.now() - stamp > wait) load(page, true); }, destroy() { alive = false; } };
 } };
 integrationWidget('media-favorites', 'Spotify favorites', 'spotify/state', (root,data,send)=>{
   root.append(h('div','deck-track',data.current?.name || t('w.nothingPlaying')),h('div','deck-caption',data.current?.artist || ''));

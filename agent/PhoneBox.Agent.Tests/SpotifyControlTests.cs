@@ -463,9 +463,34 @@ public sealed class SpotifyControlTests
         Assert.Equal([Track(1048), Track(1049), Track(1050)], JsonNode.Parse(plays[^1])!["uris"]!.AsArray().Select(u => (string?)u));
         Assert.Equal(3, plays.Count);
         // disconnect clears the cache
+        Assert.NotEqual(0, spotify.LibraryCached);
         await spotify.Disconnect(default);
+        Assert.Equal(0, spotify.LibraryCached);
         Assert.False((await spotify.Act("play-playlist", Mine, default)).Ok);
         Assert.Equal(3, plays.Count);
+    }
+
+    [Fact]
+    public async Task APlayWaitingOnAReconnectIsNotSentToTheNewAccount()
+    {
+        using var fixture = new Fixture(library: true); var asked = new List<string>(); var plays = new List<string>();
+        var fake = FakeLibrary(asked, plays); TaskCompletionSource? hold = null;
+        using var spotify = fixture.Create(async r =>
+        {
+            if (r.RequestUri!.Host != "accounts.spotify.com") return await fake(r);
+            if (hold is { } wait) await wait.Task;
+            return Json("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":3600,\"scope\":\"user-modify-playback-state " + SpotifyControl.LibraryScopes + "\"}");
+        });
+        Assert.True(await spotify.Complete(QueryHelpers.ParseQuery(new Uri(spotify.Begin()).Query)["state"].ToString(), "code", default));
+        await spotify.Library("playlists", null, 0, default);
+        // the reconnect holds the token gate, the play waits behind it
+        hold = new();
+        var reconnect = spotify.Complete(QueryHelpers.ParseQuery(new Uri(spotify.Begin()).Query)["state"].ToString(), "code", default);
+        var play = spotify.Act("play-playlist", Mine, default);
+        hold.SetResult();
+        Assert.True(await reconnect);
+        Assert.False((await play).Ok);
+        Assert.Empty(plays);
     }
 
     [Fact]

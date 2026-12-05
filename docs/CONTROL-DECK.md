@@ -112,8 +112,9 @@ A liked song plays with the liked songs after it on the same page.
   connected before shows "Reconnect Spotify to allow playlists" on the widget and in **Control Deck › Spotify connection**:
   press **Connect Spotify** once more. A Spotify connection without the widget keeps its old scopes.
 - What reaches the phone: an id, a name, the artist (or the playlist's owner) and a cover from `i.scdn.co`, 50 items a
-  page, at most 250 playlists and 500 tracks in a list. The agent keeps a page in memory for a minute; nothing is written
-  to disk.
+  page, at most 250 playlists and 500 tracks in a list. The agent reuses a page for a minute and keeps it in memory for
+  up to 15 minutes for the play check below (less if the cache fills up or the account changes); nothing is written to
+  disk.
 - Playing: the phone sends back only ids. The agent plays a playlist or track only if it handed it out in the last
   15 minutes, for the account connected now.
 - Since February 2026 Spotify lists the tracks only of playlists you own or collaborate on. Other playlists (such as the

@@ -21,6 +21,7 @@ public sealed partial class SpotifyControl
 
     private sealed record LibraryEntry(JsonObject Value, string[] Uris, (string ClientId, string ManualToken) Auth, long Generation, long ReadAt);
     private readonly Dictionary<string, LibraryEntry> _library = [];
+    internal int LibraryCached { get { lock (_library) return _library.Count; } }
 
     internal static bool LibraryShown(AgentConfig cfg) => cfg.Widgets(enabledPagesOnly: true).Any(w => w.Type == "spotify-library");
 
@@ -53,7 +54,12 @@ public sealed partial class SpotifyControl
         if (view == "playlist" ? !PlaylistUri(id) || HandedOut("playlists|", id!) is null : id is not null) return LibraryError(LibraryGone);
         var auth = CurrentAuth();
         var key = view + "|" + id + "|" + page;
-        lock (_library) if (_library.TryGetValue(key, out var hit) && Valid(hit, auth) && Now - hit.ReadAt < LibraryFresh) return hit.Value;
+        lock (_library)
+        {
+            // another client id or manual token: drop the old account's pages now, not on the next successful read
+            foreach (var old in _library.Where(e => !Valid(e.Value, auth)).Select(e => e.Key).ToList()) _library.Remove(old);
+            if (_library.TryGetValue(key, out var hit) && Now - hit.ReadAt < LibraryFresh) return hit.Value;
+        }
         var generation = Interlocked.Read(ref _generation);
         JsonObject value;
         string[] uris = [];
@@ -87,6 +93,8 @@ public sealed partial class SpotifyControl
         lock (_library)
         {
             foreach (var old in _library.Where(e => !Valid(e.Value, auth)).Select(e => e.Key).ToList()) _library.Remove(old);
+            // a refresh doesn't take back what the older copy listed, it still counts for taps until it expires
+            if (_library.Remove(key, out var previous) && !previous.Uris.SequenceEqual(uris)) _library[key + "#" + previous.ReadAt] = previous;
             while (_library.Count >= LibraryEntries) _library.Remove(_library.MinBy(e => e.Value.ReadAt).Key);
             _library[key] = new(value, uris, auth, generation, Now);
         }
@@ -108,6 +116,9 @@ public sealed partial class SpotifyControl
     {
         if (!LibraryShown(_config.Get())) return new(false, NoLibraryWidget);
         if (id is null || !PlaybackUri(id)) return new(false, LibraryGone);
+        // the account the item was listed for; a reconnect while the play waits must not send it to the new one
+        var generation = Interlocked.Read(ref _generation);
+        var auth = CurrentAuth();
         JsonObject body;
         if (action == "play-playlist")
         {
@@ -125,7 +136,7 @@ public sealed partial class SpotifyControl
             if (HandedOut("liked|", id) is not { } page) return new(false, LibraryGone);
             body = new() { ["uris"] = new JsonArray(page.Uris[Array.IndexOf(page.Uris, id)..].Select(u => (JsonNode?)u).ToArray()) };
         }
-        await Request(HttpMethod.Put, "me/player/play" + DeviceQuery(), body, ct);
+        await Request(HttpMethod.Put, "me/player/play" + DeviceQuery(), body, ct, (generation, auth));
         return null;
     }
 }

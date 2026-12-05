@@ -79,6 +79,7 @@ public sealed partial class SpotifyControl : IDisposable
     private void NewGeneration()
     {
         lock (_gate) { Interlocked.Increment(ref _generation); _snapshot = null; Interlocked.Exchange(ref _retryAt, 0); }
+        lock (_library) _library.Clear();
     }
     private async Task<Token> TokenRequest(Dictionary<string, string> fields, string client, string oldRefresh, CancellationToken ct, string? oldScope = null)
     {
@@ -148,13 +149,15 @@ public sealed partial class SpotifyControl : IDisposable
     /// snapshot compares the settings it was read with, so the generation stays.
     /// </summary>
     private void DropToken() { _token = null; _tokenIsManual = false; }
-    private async Task<JsonNode?> Request(HttpMethod method, string path, JsonNode? body, CancellationToken ct)
+    private async Task<JsonNode?> Request(HttpMethod method, string path, JsonNode? body, CancellationToken ct,
+        (long Generation, (string, string) Auth)? account = null)
     {
         if (Interlocked.Read(ref _retryAt) > Now) throw new IOException("Spotify is rate limited; try again later");
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var access = await Access(attempt > 0, ct) ?? throw new IOException("Connect Spotify in desktop settings");
             var generation = Interlocked.Read(ref _generation);
+            if (account is { } a && (a.Generation != generation || a.Auth != CurrentAuth())) throw new IOException(LibraryGone);
             using var request = new HttpRequestMessage(method, "https://api.spotify.com/v1/" + path);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
             if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
