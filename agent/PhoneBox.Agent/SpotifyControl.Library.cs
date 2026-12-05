@@ -18,10 +18,24 @@ public sealed partial class SpotifyControl
     // refetch after 1 min, accept taps on items shown in the last 15 min
     private const long LibraryFresh = 60_000, LibraryKept = 15 * 60_000;
     private const int LibraryEntries = 64;
+    // the sweep runs this often and drops pages this much early, so nothing stays past 15 min
+    internal const int LibrarySweep = 10_000;
 
     private sealed record LibraryEntry(JsonObject Value, string[] Uris, (string ClientId, string ManualToken) Auth, long Generation, long ReadAt);
     private readonly Dictionary<string, LibraryEntry> _library = [];
     internal int LibraryCached { get { lock (_library) return _library.Count; } }
+
+    // Settings have no change event (the file is reread on use), so check here: another account, client or
+    // manual token, or no widget on an enabled page, and the pages go without waiting for another read.
+    internal void SweepLibrary()
+    {
+        lock (_library) if (_library.Count == 0) return;
+        var shown = LibraryShown(_config.Get());
+        var auth = CurrentAuth();
+        lock (_library)
+            foreach (var old in _library.Where(e => !shown || !Valid(e.Value, auth) || Now - e.Value.ReadAt > LibraryKept - LibrarySweep).Select(e => e.Key).ToList())
+                _library.Remove(old);
+    }
 
     internal static bool LibraryShown(AgentConfig cfg) => cfg.Widgets(enabledPagesOnly: true).Any(w => w.Type == "spotify-library");
 
@@ -51,7 +65,7 @@ public sealed partial class SpotifyControl
         if (view is not ("playlists" or "liked" or "playlist")) return LibraryError("Unknown Spotify library view");
         var cap = view == "playlists" ? PlaylistPages : TrackPages;
         if (page < 0 || page >= cap) return LibraryError("No more items");
-        if (view == "playlist" ? !PlaylistUri(id) || HandedOut("playlists|", id!) is null : id is not null) return LibraryError(LibraryGone);
+        if (view == "playlist" ? !PlaylistShown(id) : id is not null) return LibraryError(LibraryGone);
         var auth = CurrentAuth();
         var key = view + "|" + id + "|" + page;
         lock (_library)
@@ -89,9 +103,10 @@ public sealed partial class SpotifyControl
         { value = new() { ["connected"] = true, ["items"] = new JsonArray(), ["more"] = false, ["note"] = NotOwnPlaylist }; }
         catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException)
         { return LibraryError(ex is IOException ? ex.Message : "Spotify is unavailable"); }
-        lock (_gate) if (CurrentAuth() != auth || Interlocked.Read(ref _generation) != generation) return LibraryError("The Spotify account changed; try again");
+        // checked under the same lock NewGeneration clears with, so a disconnect can't slip in between
         lock (_library)
         {
+            if (CurrentAuth() != auth || Interlocked.Read(ref _generation) != generation) return LibraryError("The Spotify account changed; try again");
             foreach (var old in _library.Where(e => !Valid(e.Value, auth)).Select(e => e.Key).ToList()) _library.Remove(old);
             // a refresh doesn't take back what the older copy listed, it still counts for taps until it expires
             if (_library.Remove(key, out var previous) && !previous.Uris.SequenceEqual(uris)) _library[key + "#" + previous.ReadAt] = previous;
@@ -103,6 +118,16 @@ public sealed partial class SpotifyControl
 
     private bool Valid(LibraryEntry entry, (string ClientId, string ManualToken) auth) =>
         entry.Auth == auth && entry.Generation == Interlocked.Read(ref _generation) && Now - entry.ReadAt < LibraryKept;
+
+    // listed with the playlists, or opened from there and still open: its own track pages keep it valid while
+    // the widget rereads them, after the playlists page itself has expired
+    private bool PlaylistShown(string? id)
+    {
+        if (!PlaylistUri(id)) return false;
+        if (HandedOut("playlists|", id!) is not null) return true;
+        var auth = CurrentAuth(); var prefix = "playlist|" + id + "|";
+        lock (_library) return _library.Any(e => e.Key.StartsWith(prefix, StringComparison.Ordinal) && Valid(e.Value, auth));
+    }
 
     private LibraryEntry? HandedOut(string prefix, string uri)
     {
@@ -122,12 +147,12 @@ public sealed partial class SpotifyControl
         JsonObject body;
         if (action == "play-playlist")
         {
-            if (!PlaylistUri(id) || HandedOut("playlists|", id) is null) return new(false, LibraryGone);
+            if (!PlaylistShown(id)) return new(false, LibraryGone);
             body = new() { ["context_uri"] = id };
         }
         else if (context is not null)
         {
-            if (!PlaylistUri(context) || HandedOut("playlists|", context) is null || HandedOut("playlist|" + context + "|", id) is null)
+            if (!PlaylistShown(context) || HandedOut("playlist|" + context + "|", id) is null)
                 return new(false, LibraryGone);
             body = new() { ["context_uri"] = context, ["offset"] = new JsonObject { ["uri"] = id } };
         }

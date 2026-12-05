@@ -299,6 +299,25 @@ test('Spotify library retries an error the agent answered and rereads a list lef
   await expect(page.getByRole('button',{name:'Desk focus · You',exact:true})).toBeVisible();
 });
 
+test('Spotify library: Load more does not put off the reread of the pages already shown',async({page})=>{
+  await page.clock.install();
+  await show(page,'spotify-library',{},{w:6,h:6});
+  await page.evaluate(()=>{window.reads=[];const orig=window.fetch.bind(window);window.fetch=(url,init)=>{
+    if(!String(url).includes('/controls/spotify/library'))return orig(url,init);
+    const n=Number(new URL(url,location.href).searchParams.get('page'));window.reads.push(n);
+    return Promise.resolve(Response.json({connected:true,more:n===0,items:[{id:'spotify:track:'+String(n).padStart(22,'0'),name:'Song '+n,artist:'A'}]}));};});
+  await page.getByRole('button',{name:'Liked songs',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Song 0 · A',exact:true})).toBeVisible();
+  await page.clock.fastForward(9*60000);
+  await page.getByRole('button',{name:'Load more',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Song 1 · A',exact:true})).toBeVisible();
+  // page 0 is from minute 0, so the reread is still due at 10, not 19
+  const before=await page.evaluate(()=>window.reads.length);
+  await page.clock.fastForward(2*60000);
+  await expect.poll(()=>page.evaluate(()=>window.reads.length)).toBe(before+2);
+  await expect(page.getByRole('button',{name:'Song 1 · A',exact:true})).toBeVisible();
+});
+
 test('Plex queue shows the track and what is next without covers, and starts an item by id',async({page})=>{
   await show(page,'plex-queue');
   await expect(page.locator('.sq-now .sq-label')).toHaveText('Now playing');

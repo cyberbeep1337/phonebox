@@ -493,6 +493,69 @@ public sealed class SpotifyControlTests
         Assert.Empty(plays);
     }
 
+    private static void Rewrite(Fixture fixture, Action<JsonNode> change, int minutes)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(fixture.Config.Path))!; change(json);
+        File.WriteAllText(fixture.Config.Path, json.ToJsonString()); File.SetLastWriteTimeUtc(fixture.Config.Path, DateTime.UtcNow.AddMinutes(minutes));
+    }
+
+    [Fact]
+    public async Task LibraryPagesLeaveMemoryWithoutAnotherRead()
+    {
+        using var fixture = new Fixture(manual: true, library: true); var asked = new List<string>();
+        using var spotify = fixture.Create(FakeLibrary(asked));
+        // gone before 15 min
+        await spotify.Library("playlists", null, 0, default);
+        spotify.ClockSkew = 15 * 60_000 - SpotifyControl.LibrarySweep + 1;
+        spotify.SweepLibrary();
+        Assert.Equal(0, spotify.LibraryCached);
+        // another manual token
+        await spotify.Library("playlists", null, 0, default);
+        Assert.NotEqual(0, spotify.LibraryCached);
+        Rewrite(fixture, j => j["controls"]!["spotifyToken"] = "other-token", 1);
+        spotify.SweepLibrary();
+        Assert.Equal(0, spotify.LibraryCached);
+        // widget taken off its page
+        await spotify.Library("playlists", null, 0, default);
+        Assert.NotEqual(0, spotify.LibraryCached);
+        Rewrite(fixture, j => j["pages"]![0]!["widgets"] = new JsonArray(), 2);
+        spotify.SweepLibrary();
+        Assert.Equal(0, spotify.LibraryCached);
+    }
+
+    [Fact]
+    public async Task AReadStillOnItsWayWhenSpotifyDisconnectsIsNotKept()
+    {
+        using var fixture = new Fixture(manual: true, library: true); var asked = new List<string>();
+        var fake = FakeLibrary(asked); var hold = new TaskCompletionSource();
+        using var spotify = fixture.Create(async r => { await hold.Task; return await fake(r); });
+        var read = spotify.Library("playlists", null, 0, default);
+        await spotify.Disconnect(default);
+        hold.SetResult();
+        Assert.False((await read)["connected"]!.GetValue<bool>());
+        Assert.Equal(0, spotify.LibraryCached);
+    }
+
+    [Fact]
+    public async Task AnOpenPlaylistStaysPlayableAfterThePlaylistsPageExpires()
+    {
+        using var fixture = new Fixture(manual: true, library: true); var asked = new List<string>(); var plays = new List<string>();
+        using var spotify = fixture.Create(FakeLibrary(asked, plays));
+        await spotify.Library("playlists", null, 0, default);
+        await spotify.Library("playlist", Mine, 0, default);
+        // the widget rereads the open playlist at 10 min; the playlists page expires at 15
+        spotify.ClockSkew = 10 * 60_000;
+        Assert.True((await spotify.Library("playlist", Mine, 0, default))["connected"]!.GetValue<bool>());
+        spotify.ClockSkew = 20 * 60_000;
+        Assert.True((await spotify.Library("playlist", Mine, 0, default))["connected"]!.GetValue<bool>());
+        Assert.True((await spotify.Act("play-track", Track(3), default, Mine)).Ok);
+        Assert.True((await spotify.Act("play-playlist", Mine, default)).Ok);
+        // nothing read for 15 min: gone
+        spotify.ClockSkew = 40 * 60_000;
+        Assert.False((await spotify.Act("play-playlist", Mine, default)).Ok);
+        Assert.Equal(2, plays.Count);
+    }
+
     [Fact]
     public async Task SomeoneElsesPlaylistSaysWhyItHasNoTracksAndCanStillBePlayed()
     {

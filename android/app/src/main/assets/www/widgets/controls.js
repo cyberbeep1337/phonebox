@@ -955,6 +955,8 @@ W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
   };
   // again: reload pages 0..next in place, so the list stays as it is
   async function load(next, again) {
+    // more pages: the reread stays due when the oldest shown page is
+    const oldest = !again && next > 0 && wait === 600000 ? stamp : 0;
     const mine = ++seq; wait = 0;
     try {
       let data = null, list = next === 0 || again ? [] : items;
@@ -968,7 +970,7 @@ W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
       if (!data.connected || data.reconnect) {
         items = []; more = false; note = spotifyLibraryText(data.error) || tp('Connect this integration in desktop settings');
         wait = data.reconnect ? 60000 : 30000;
-      } else { items = list; page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; wait = 600000; }
+      } else { items = list; page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; wait = 600000; stamp = oldest || stamp; }
       render();
     } catch (error) { if (alive && mine === seq) { stamp = Date.now(); wait = 10000; if (!items.length) empty(root, error.message || 'Integration is unavailable'); } }
   }

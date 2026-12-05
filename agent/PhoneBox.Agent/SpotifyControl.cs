@@ -36,8 +36,15 @@ public sealed partial class SpotifyControl : IDisposable
 
     public SpotifyControl(ConfigStore config, AgentEndpoint endpoint) : this(config, endpoint,
         new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) }) { }
-    internal SpotifyControl(ConfigStore config, AgentEndpoint endpoint, HttpClient http) { _config = config; _endpoint = endpoint; _http = http; }
-    private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    internal SpotifyControl(ConfigStore config, AgentEndpoint endpoint, HttpClient http)
+    {
+        _config = config; _endpoint = endpoint; _http = http;
+        _sweep = new Timer(_ => SweepLibrary(), null, LibrarySweep, LibrarySweep);
+    }
+    private readonly Timer _sweep;
+    // tests move it forward
+    internal long ClockSkew;
+    private long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ClockSkew;
     private static string Base64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     public string Begin()
     {
@@ -378,5 +385,5 @@ public sealed partial class SpotifyControl : IDisposable
         return !wasPlaying && paused;
     }
     private string DeviceQuery() => _config.Get().Controls.SpotifyDevice is { Length: > 0 } id ? "?device_id=" + Uri.EscapeDataString(id) : "";
-    public void Dispose() { _http.Dispose(); _tokenGate.Dispose(); _readGate.Dispose(); }
+    public void Dispose() { _sweep.Dispose(); _http.Dispose(); _tokenGate.Dispose(); _readGate.Dispose(); }
 }
