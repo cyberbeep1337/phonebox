@@ -318,6 +318,28 @@ test('Spotify library: Load more does not put off the reread of the pages alread
   await expect(page.getByRole('button',{name:'Song 1 · A',exact:true})).toBeVisible();
 });
 
+test('Spotify library: a failed Load more tapped again does not put off the reread either',async({page})=>{
+  await page.clock.install();
+  await show(page,'spotify-library',{},{w:6,h:6});
+  await page.evaluate(()=>{window.reads=[];window.failNext=false;const orig=window.fetch.bind(window);window.fetch=(url,init)=>{
+    if(!String(url).includes('/controls/spotify/library'))return orig(url,init);
+    const n=Number(new URL(url,location.href).searchParams.get('page'));window.reads.push(n);
+    if(n===1&&window.failNext){window.failNext=false;return Promise.reject(new Error('offline'));}
+    return Promise.resolve(Response.json({connected:true,more:n===0,items:[{id:'spotify:track:'+String(n).padStart(22,'0'),name:'Song '+n,artist:'A'}]}));};});
+  await page.getByRole('button',{name:'Liked songs',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Song 0 · A',exact:true})).toBeVisible();
+  await page.clock.fastForward(9*60000);
+  await page.evaluate(()=>{window.failNext=true;});
+  await page.getByRole('button',{name:'Load more',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.failNext)).toBe(false);
+  // tapped again before the 10 s retry
+  await page.getByRole('button',{name:'Load more',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Song 1 · A',exact:true})).toBeVisible();
+  const before=await page.evaluate(()=>window.reads.length);
+  await page.clock.fastForward(2*60000);
+  await expect.poll(()=>page.evaluate(()=>window.reads.length)).toBe(before+2);
+});
+
 test('Plex queue shows the track and what is next without covers, and starts an item by id',async({page})=>{
   await show(page,'plex-queue');
   await expect(page.locator('.sq-now .sq-label')).toHaveText('Now playing');

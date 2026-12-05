@@ -943,7 +943,7 @@ const spotifyLibraryText = text => ({
 W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
   box.classList.add('control-deck'); box.append(h('div', 'w-title', o.title || en('Spotify library')));
   const tabs = h('div', 'spl-tabs'), root = h('div', 'deck-list sq'); box.append(tabs, root);
-  let alive = true, view = 'playlists', playlist = null, items = [], page = 0, more = false, note = '', stamp = 0, wait = 0, seq = 0;
+  let alive = true, view = 'playlists', playlist = null, items = [], page = 0, more = false, note = '', stamp = 0, wait = 0, shownAt = 0, seq = 0;
   const tab = (name, label) => { const b = button(label, () => { playlist = null; open(name); }); tabs.append(b); return [name, b]; };
   const tabButtons = [tab('playlists', t('w.spl.playlists')), tab('liked', t('w.spl.liked'))];
   const text = item => h('div', 'sq-txt', h('div', 'sq-name', item.name || ''), item.artist ? h('div', 'sq-artist', item.artist) : null);
@@ -955,9 +955,7 @@ W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
   };
   // again: reload pages 0..next in place, so the list stays as it is
   async function load(next, again) {
-    // more pages: the reread stays due when the oldest shown page is
-    const oldest = !again && next > 0 && wait === 600000 ? stamp : 0;
-    const mine = ++seq; wait = 0;
+    const mine = ++seq, started = Date.now(); wait = 0;
     try {
       let data = null, list = next === 0 || again ? [] : items;
       for (let n = again ? 0 : next; n <= next; n++) {
@@ -970,7 +968,10 @@ W['spotify-library'] = { needs: ['tick'], create(box, {o}) {
       if (!data.connected || data.reconnect) {
         items = []; more = false; note = spotifyLibraryText(data.error) || tp('Connect this integration in desktop settings');
         wait = data.reconnect ? 60000 : 30000;
-      } else { items = list; page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; wait = 600000; stamp = oldest || stamp; }
+      } else { items = list; page = next; more = !!data.more; note = data.note ? spotifyLibraryText(data.note) : ''; wait = 600000;
+        // the reread is due by the oldest page shown: a fresh list resets it, Load more (or its retry) doesn't
+        if (next === 0 || again) shownAt = started;
+        stamp = shownAt; }
       render();
     } catch (error) { if (alive && mine === seq) { stamp = Date.now(); wait = 10000; if (!items.length) empty(root, error.message || 'Integration is unavailable'); } }
   }

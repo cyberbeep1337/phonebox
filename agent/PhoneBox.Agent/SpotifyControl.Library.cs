@@ -29,12 +29,15 @@ public sealed partial class SpotifyControl
     // manual token, or no widget on an enabled page, and the pages go without waiting for another read.
     internal void SweepLibrary()
     {
-        lock (_library) if (_library.Count == 0) return;
-        var shown = LibraryShown(_config.Get());
-        var auth = CurrentAuth();
+        // settings read under the lock, so a page saved for a new account meanwhile isn't judged by the old one
         lock (_library)
+        {
+            if (_library.Count == 0) return;
+            var shown = LibraryShown(_config.Get());
+            var auth = CurrentAuth();
             foreach (var old in _library.Where(e => !shown || !Valid(e.Value, auth) || Now - e.Value.ReadAt > LibraryKept - LibrarySweep).Select(e => e.Key).ToList())
                 _library.Remove(old);
+        }
     }
 
     internal static bool LibraryShown(AgentConfig cfg) => cfg.Widgets(enabledPagesOnly: true).Any(w => w.Type == "spotify-library");
