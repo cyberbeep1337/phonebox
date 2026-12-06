@@ -214,21 +214,20 @@ let chimeCtx = null, chimeIdle = 0;
 // needs 0.3 to 0.4 s more, which swallowed a whole chime scheduled right away.
 const CHIME_RESUME_LEAD = 0.4;
 /**
- * A short tone for timers, made with Web Audio so the app needs no sound file. Silent on the night screen, like
- * buzz(). volume is a percentage (10–100); tone is one of the names in tones.js, or, as the timers pass it, true
- * for the rising three-note pattern and false for two beeps.
+ * Plays a sound made with Web Audio on the panel's one AudioContext. Silent on the night screen, like buzz().
+ * schedule(ctx, lead) schedules the sound to start lead seconds after the context's clock and returns how long it
+ * lasts, in seconds.
  */
-export const chime = (volume, tone = false) => {
+export const playSound = (schedule) => {
   try {
     if (nightOn) return;
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     if (!chimeCtx) chimeCtx = new Ctx();
     const ctx = chimeCtx;
-    const name = tone === true ? 'rising' : tone === false ? 'beeps' : tone;
     const play = (lead) => {
       try {
-        const length = PhoneBoxTones.play(ctx, name, volume, lead);
+        const length = +schedule(ctx, lead) || 0;
         clearTimeout(chimeIdle);
         chimeIdle = setTimeout(() => {
           try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
@@ -236,14 +235,15 @@ export const chime = (volume, tone = false) => {
       } catch (_) {}
     };
     if (ctx.state !== 'suspended') { play(0.02); return; }
-    // Suspended after the last chime, or made without a tap in a desktop browser (the phone's WebView allows
-    // playback). The tones are scheduled only once it runs again, and later than usual. A resume
-    // that takes seconds (a browser waiting for a tap) drops the chime; it would ring long after its moment.
+    // Suspended after the last sound, or made without a tap in a desktop browser (the phone's WebView allows
+    // playback). The sound is scheduled only once it runs again, and later than usual. A resume
+    // that takes seconds (a browser waiting for a tap) drops the sound; it would play long after its moment.
     clearTimeout(chimeIdle);
     const asked = performance.now();
     const resumed = () => {
-      if (performance.now() - asked < 3000) { play(CHIME_RESUME_LEAD); return; }
-      // dropped: let the output sleep again, as it would have after the chime
+      // the night screen may have come on while it waited: it stays quiet then too
+      if (!nightOn && performance.now() - asked < 3000) { play(CHIME_RESUME_LEAD); return; }
+      // dropped: let the output sleep again, as it would have after the sound
       clearTimeout(chimeIdle);
       chimeIdle = setTimeout(() => {
         try { if (ctx.state === 'running' && ctx.suspend) { const r = ctx.suspend(); if (r && r.catch) r.catch(() => {}); } } catch (_) {}
@@ -252,6 +252,15 @@ export const chime = (volume, tone = false) => {
     const r = ctx.resume();
     if (r && r.then) r.then(resumed, () => {}); else resumed();
   } catch (_) {}
+};
+/**
+ * A short tone for timers, made with Web Audio so the app needs no sound file. volume is a percentage (10–100); tone
+ * is one of the names in tones.js, or, as the timers pass it, true for the rising three-note pattern and false for
+ * two beeps.
+ */
+export const chime = (volume, tone = false) => {
+  const name = tone === true ? 'rising' : tone === false ? 'beeps' : tone;
+  playSound((ctx, lead) => PhoneBoxTones.play(ctx, name, volume, lead));
 };
 /** The tone chosen in Settings › Display for a sound ('finish', 'approval' or 'notify'), or the one it always had (#1210). */
 export const soundTone = (sound) => PhoneBoxTones.pick(cfg.display?.[sound + 'Tone'], sound);
@@ -2198,15 +2207,20 @@ export function buildLayout() {
     const sec = h('section', 'page', grid);
     // a page with a glass widget draws the glass mesh behind it (appearance.css); the other pages keep their background
     sec.classList.toggle('has-glass', glass);
+    // a page's own picture (photo background "A picture for this page"): drawn once, dimmed, over the wallpaper.
+    // Without an uploaded picture nothing is drawn, so the page keeps the wallpaper behind every page.
+    if (p.photoBg?.enabled && p.photoBg.source === 'image') {
+      if (p.pictureRev != null) sec.prepend(pagePicture(p));
     // a page's photo background (Settings › Pages): a dimmed picture from the Photo frame's folder behind the
     // widgets; the layers crossfade like the Photo frame widget does
-    if (p.photoBg?.enabled) {
-      const dim = Math.max(0, Math.min(90, +p.photoBg.dim ?? 45));
+    } else if (p.photoBg?.enabled) {
+      const dim = pageBgDim(p.photoBg);
       const bg = h('div', 'page-bg');
       const imgs = [h('img', 'page-bg-img'), h('img', 'page-bg-img')];
       for (const im of imgs) { im.alt = ''; im.decoding = 'async'; }
       const shade = h('div', 'page-bg-dim');
       shade.style.setProperty('--pb-dim', String(dim / 100));
+      bg.style.setProperty('--pb-blur', `${pageBgBlur(p.photoBg)}px`);
       bg.append(...imgs, shade);
       sec.prepend(bg);
       // the tick drives the slideshow: fetch the list, then a new picture every minute on this page only
@@ -2311,7 +2325,10 @@ export function lightOf(sessions, pending = 0, now = agentClock()) {
       // reaching green would let silence pass for calm. This check must come *after* the window above and never
       // before it: a turn that just finished is still `recent === false` once its heartbeat is 90 s old, and judging
       // that first would paint the finish red well inside the ten minutes it is meant to be amber.
-      if (s.recent === false) return 'red';
+      // The flag belongs to the status files only: a row built from a transcript carries no
+      // process and no flag (its freshness is its own write time, carried in `since`),
+      // so it can never read stale here.
+      if (s.pid != null && s.recent === false) return 'red';
     }
   }
   // An unanswered prompt is the one thing that keeps the work from going on: a WorkBuddy chat sitting on a question is
@@ -2325,6 +2342,34 @@ export function lightOf(sessions, pending = 0, now = agentClock()) {
 // its two layers crossfading and asks for the next picture on a timer; the only difference is that it is a layer of
 // the page itself, so the tick drives it directly instead of a widget emitter.
 const photoBg = new Map(); // page id -> { layer, front, inflight, nextAt, urls, alive }
+
+// A photo background's dim, 0-90 % (45 when unset or not a number), like the wallpaper's.
+function pageBgDim(pb) { return pb?.dim != null && Number.isFinite(+pb.dim) ? Math.max(0, Math.min(90, +pb.dim)) : 45; }
+// A photo background's blur, 0-20 px like the wallpaper's; anything else reads as none.
+function pageBgBlur(pb) { return Number.isFinite(+pb?.blur) ? Math.max(0, Math.min(20, +pb.blur)) : 0; }
+
+// A page's own picture: one layer under the same shade as the slideshow. Its revision is in the address, so an
+// unchanged picture comes from the cache; a load that fails (the phone's Wi-Fi not up yet) is tried again, later each
+// time, for as long as the page is on screen in this layout, like the wallpaper (#1266).
+function pagePicture(p) {
+  const dim = pageBgDim(p.photoBg);
+  const bg = h('div', 'page-bg');
+  bg.style.setProperty('--pb-blur', `${pageBgBlur(p.photoBg)}px`);
+  const img = h('img', 'page-bg-img');
+  img.alt = ''; img.decoding = 'async';
+  const shade = h('div', 'page-bg-dim');
+  shade.style.setProperty('--pb-dim', String(dim / 100));
+  bg.append(img, shade);
+  const url = `${API}/wallpaper?page=${encodeURIComponent(p.id)}&v=${encodeURIComponent(String(p.pictureRev))}`;
+  let wait = 0;
+  img.onload = () => img.classList.add('on');
+  img.onerror = () => {
+    wait = Math.min(300_000, wait ? wait * 2 : 5_000);
+    setTimeout(() => { if (bg.isConnected) { img.removeAttribute('src'); img.src = url; } }, wait);
+  };
+  img.src = url;
+  return bg;
+}
 
 function bgVisible(id) {
   // a neighbour page and the night screen keep ticking too: only the shown page may change its background
