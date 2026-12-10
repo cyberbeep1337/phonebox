@@ -1051,7 +1051,7 @@ function spotifyButtons(root, data, send) {
   // flips on the tap like Now playing does, so a quick second tap sends the other command, and flips back if refused
   const playButton = () => {
     // kept on the widget, so a refresh while a tap is still on its way doesn't forget it
-    const st = root.sqPlay ||= { taps: 0, pending: 0, playing: false };
+    const st = root.sqPlay || (root.sqPlay = { taps: 0, pending: 0, playing: false });
     if (!st.pending) st.playing = data.playing === true;
     const b = h('button','sq-btn', icon(st.playing ? 'pause' : 'play')); b.type = 'button'; b.setAttribute('aria-label', tp('Play or pause'));
     b.disabled = no.has(st.playing ? 'pausing' : 'resuming');
