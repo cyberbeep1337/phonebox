@@ -1050,15 +1050,16 @@ function spotifyButtons(data, send) {
   const liked = data.liked === true;
   // flips on the tap like Now playing does, so a quick second tap sends the other command, and flips back if refused
   const playButton = () => {
-    let playing = data.playing === true;
+    let playing = data.playing === true, taps = 0;
     const b = h('button','sq-btn', icon(playing ? 'pause' : 'play')); b.type = 'button'; b.setAttribute('aria-label', tp('Play or pause'));
     b.disabled = no.has(playing ? 'pausing' : 'resuming');
     const show = () => b.replaceChildren(icon(playing ? 'pause' : 'play'));
     b.onclick = () => {
       haptic();
-      const action = playing ? 'pause' : 'play';
+      const action = playing ? 'pause' : 'play', tap = ++taps;
       playing = !playing; show();
-      send(action).catch(e => { playing = action === 'pause'; show(); fail(e); });
+      // only the latest tap flips back; an older one failing late must not undo it
+      send(action).catch(e => { if (tap === taps) { playing = action === 'pause'; show(); } fail(e); });
     };
     return b;
   };
@@ -1068,7 +1069,7 @@ function spotifyButtons(data, send) {
     playButton(),
     btn('skip-forward', tp('Next track'), 'next', undefined, null, no.has('skipping_next')),
     btn(repeat === 'track' ? 'repeat-1' : 'repeat', tp('Repeat'), 'repeat', {id: nextRepeat}, repeat !== 'off', !nextRepeat),
-    btn('heart', t(liked ? 'w.sq.unlike' : 'w.sq.like'), liked ? 'unfavorite' : 'favorite', undefined, liked));
+    btn('heart', t(liked ? 'w.sq.unlike' : 'w.sq.like'), liked ? 'unfavorite' : 'favorite', {id: data.current?.id}, liked));
 }
 integrationWidget('media-queue', 'Spotify queue', 'spotify/state', (root,data,send,o)=>{
   const cover = url => spotifyCover(url, o);

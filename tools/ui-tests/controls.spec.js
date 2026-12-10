@@ -564,6 +564,32 @@ test('Spotify queue play button sends pause then play on two quick taps',async({
   await expect.poll(()=>page.evaluate(()=>window.sent)).toEqual(['pause','play']);
 });
 
+test('Spotify queue heart sends the song it shows',async({page})=>{
+  await show(page,'media-queue',{},{w:6,h:6});
+  await page.evaluate(()=>{window.hearts=[];const orig=window.fetch.bind(window);window.fetch=(url,init)=>{
+    const u=String(url);if(u.includes('/spotify/action/favorite'))window.hearts.push(new URL(u,location.href).searchParams.get('id'));return orig(url,init);};});
+  const id=await page.evaluate(async()=>(await(await fetch('/agent/api/controls/spotify/state')).json()).current.id);
+  await page.locator('.sq-now').getByRole('button',{name:'Add to liked songs',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.hearts)).toEqual([id]);
+});
+
+test('Spotify queue play button keeps the newest tap when an older one fails late',async({page})=>{
+  await show(page,'media-queue',{},{w:6,h:6});
+  await page.evaluate(()=>{window.sent=[];window.failed=false;let first=true;const orig=window.fetch.bind(window);window.fetch=async(url,init)=>{
+    const action=String(url).split('/spotify/action/')[1]?.split('?')[0];if(action)window.sent.push(action);
+    // the first pause fails only after the next two taps went through
+    if(action==='pause'&&first){first=false;await new Promise(r=>setTimeout(r,500));window.failed=true;return Response.json({ok:false,error:'Spotify is unavailable'});}
+    return orig(url,init);};});
+  const play=page.locator('.sq-now').getByRole('button',{name:'Play or pause',exact:true});
+  await play.click();
+  await play.click();
+  await play.click();
+  await expect.poll(()=>page.evaluate(()=>window.failed)).toBe(true);
+  // the last tap paused, so the next one plays
+  await play.click();
+  await expect.poll(()=>page.evaluate(()=>window.sent)).toEqual(['pause','play','pause','play']);
+});
+
 test('Spotify queue player buttons can be turned off',async({page})=>{
   await show(page,'media-queue',{controls:false},{w:6,h:6});
   await expect(page.locator('.sq-now .sq-name')).not.toBeEmpty();

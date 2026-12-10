@@ -227,6 +227,7 @@ public sealed partial class SpotifyControl : IDisposable
                         ["disallows"] = Disallowed(playing?["actions"]?["disallows"]) };
                     context = ContextUri(playing?["context"]?["uri"]);
                     if (value["current"]?["id"] is JsonValue current && current.TryGetValue<string>(out var uri) && LibraryAllowed() == true
+                        && ButtonsShown(_config.Get())
                         && await Liked(uri, generation, ct) is { } liked) value["liked"] = liked;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -331,17 +332,27 @@ public sealed partial class SpotifyControl : IDisposable
 
     internal static bool PlaybackUri(string value) => System.Text.RegularExpressions.Regex.IsMatch(value,
         @"\Aspotify:(?:track|episode|playlist|album):[A-Za-z0-9]{22}\z");
+    internal const string NoPlayerButtons = "Turn on Player buttons on a Spotify queue widget";
+    internal const string SongChanged = "The song changed, try again";
+    internal static bool ButtonsShown(AgentConfig cfg) => cfg.Widgets(enabledPagesOnly: true).Any(w => w.Type == "media-queue" && w.Bool("controls") != false);
+
     public async Task<DeckResult> Act(string action, string? id, CancellationToken ct, string? playlist = null)
     {
         try
         {
+            if (action is "play" or "pause" or "next" or "prev" or "shuffle" or "repeat" or "unfavorite" && !ButtonsShown(_config.Get()))
+                return new(false, NoPlayerButtons);
             if (action is "favorite" or "unfavorite")
             {
+                // the account the song was read for; a reconnect meanwhile must not change the new one's library
                 var generation = Interlocked.Read(ref _generation);
+                var auth = CurrentAuth();
                 var state = await Snapshot(ct); var uri = state["current"]?["id"]?.GetValue<string>();
                 if (uri is null || !PlaybackUri(uri)) return new(false, "No Spotify item is playing");
+                // the heart sends the song it shows; the old Save button sends none
+                if ((id is not null || action == "unfavorite") && id != uri) return new(false, SongChanged);
                 var like = action == "favorite";
-                await Request(like ? HttpMethod.Put : HttpMethod.Delete, "me/library?uris=" + Uri.EscapeDataString(uri), null, ct, answer: false);
+                await Request(like ? HttpMethod.Put : HttpMethod.Delete, "me/library?uris=" + Uri.EscapeDataString(uri), null, ct, (generation, auth), answer: false);
                 _liked = new(uri, generation, like);
             }
             else if (action is "play" or "pause")
