@@ -508,6 +508,68 @@ test('Spotify queue starts the selected item through an ID-only request',async({
   await expect.poll(()=>page.evaluate(async()=>(await(await fetch('/agent/api/controls/spotify/state')).json()).current.name)).toBe('Paper Lanterns');
 });
 
+// #1406: player buttons in the queue's Now playing card
+test('Spotify queue player buttons send their controls and show the state Spotify reports',async({page})=>{
+  await show(page,'media-queue',{},{w:6,h:6});
+  const card=page.locator('.sq-now');
+  const shuffle=card.getByRole('button',{name:'Shuffle',exact:true}), repeat=card.getByRole('button',{name:'Repeat',exact:true});
+  await expect(shuffle).toHaveAttribute('aria-pressed','false');
+  await shuffle.click();
+  await expect(shuffle).toHaveAttribute('aria-pressed','true');
+  // off, then the playlist, then the song, then off again
+  await repeat.click();
+  await expect(repeat).toHaveAttribute('aria-pressed','true');
+  await expect(repeat.locator('svg')).toHaveAttribute('data-icon','repeat');
+  await repeat.click();
+  await expect(repeat.locator('svg')).toHaveAttribute('data-icon','repeat-1');
+  await repeat.click();
+  await expect(repeat).toHaveAttribute('aria-pressed','false');
+  await card.getByRole('button',{name:'Add to liked songs',exact:true}).click();
+  await expect(card.getByRole('button',{name:'Remove from liked songs',exact:true})).toHaveAttribute('aria-pressed','true');
+  const play=card.getByRole('button',{name:'Play or pause',exact:true});
+  await expect(play.locator('svg')).toHaveAttribute('data-icon','pause');
+  await play.click();
+  await expect(play.locator('svg')).toHaveAttribute('data-icon','play');
+  const title=await card.locator('.sq-name').textContent();
+  await card.getByRole('button',{name:'Next track',exact:true}).click();
+  await expect(card.locator('.sq-name')).not.toHaveText(title);
+  await card.getByRole('button',{name:'Previous track',exact:true}).click();
+  await expect(card.locator('.sq-name')).toHaveText(title);
+});
+
+test('Spotify queue disables the player buttons Spotify refuses, and repeat skips a mode it refuses',async({page})=>{
+  await show(page,'media-queue',{},{w:6,h:6});
+  await page.evaluate(()=>{window.repeats=[];const orig=window.fetch.bind(window);window.fetch=async(url,init)=>{
+    const u=String(url);
+    if(u.includes('/controls/spotify/action/repeat'))window.repeats.push(new URL(u,location.href).searchParams.get('id'));
+    const res=await orig(url,init);
+    if(!u.includes('/controls/spotify/state'))return res;
+    const d=await res.json();return Response.json({...d,disallows:['toggling_shuffle','toggling_repeat_context']});};});
+  const card=page.locator('.sq-now');
+  await expect(card.getByRole('button',{name:'Shuffle',exact:true})).toBeDisabled();
+  await expect(card.getByRole('button',{name:'Next track',exact:true})).toBeEnabled();
+  // the playlist can't repeat here, so off goes straight to the song
+  await card.getByRole('button',{name:'Repeat',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.repeats)).toEqual(['track']);
+});
+
+test('Spotify queue play button sends pause then play on two quick taps',async({page})=>{
+  await show(page,'media-queue',{},{w:6,h:6});
+  await page.evaluate(()=>{window.sent=[];const orig=window.fetch.bind(window);window.fetch=(url,init)=>{
+    const action=String(url).split('/spotify/action/')[1]?.split('?')[0];if(action)window.sent.push(action);return orig(url,init);};});
+  const play=page.locator('.sq-now').getByRole('button',{name:'Play or pause',exact:true});
+  // the second tap comes before the widget has read the new state
+  await play.click();
+  await play.click();
+  await expect.poll(()=>page.evaluate(()=>window.sent)).toEqual(['pause','play']);
+});
+
+test('Spotify queue player buttons can be turned off',async({page})=>{
+  await show(page,'media-queue',{controls:false},{w:6,h:6});
+  await expect(page.locator('.sq-now .sq-name')).not.toBeEmpty();
+  await expect(page.locator('.sq-ctl')).toHaveCount(0);
+});
+
 // #1283: a track plays inside its playlist
 test('Spotify library opens a playlist, plays a track inside it, and lists liked songs',async({page})=>{
   await show(page,'spotify-library',{},{w:6,h:6});

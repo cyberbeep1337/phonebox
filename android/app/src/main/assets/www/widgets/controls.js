@@ -1031,6 +1031,45 @@ function spotifyCover(url, o) {
   }
   return c;
 }
+// Player buttons in the Now playing card; each tap goes to Spotify, and the next read shows the new state.
+// A button Spotify won't take right now (shuffle while a radio plays, for one) is disabled.
+function spotifyButtons(data, send) {
+  const no = new Set(Array.isArray(data.disallows) ? data.disallows : []);
+  const btn = (name, label, action, args, pressed, off = false) => {
+    const b = h('button','sq-btn', icon(name)); b.type = 'button'; b.setAttribute('aria-label', label);
+    if (pressed != null) b.setAttribute('aria-pressed', String(pressed));
+    b.disabled = off;
+    b.onclick = () => { haptic(); b.disabled = true; send(action, args).catch(fail).finally(() => { b.disabled = off; }); };
+    return b;
+  };
+  const repeat = data.repeat === 'track' || data.repeat === 'context' ? data.repeat : 'off';
+  // off, then the playlist, then the song, skipping a mode Spotify won't take
+  const allowed = mode => mode === 'off' || !no.has(mode === 'context' ? 'toggling_repeat_context' : 'toggling_repeat_track');
+  const order = ['off', 'context', 'track'], at = order.indexOf(repeat);
+  const nextRepeat = [1, 2].map(i => order[(at + i) % 3]).find(allowed);
+  const liked = data.liked === true;
+  // flips on the tap like Now playing does, so a quick second tap sends the other command, and flips back if refused
+  const playButton = () => {
+    let playing = data.playing === true;
+    const b = h('button','sq-btn', icon(playing ? 'pause' : 'play')); b.type = 'button'; b.setAttribute('aria-label', tp('Play or pause'));
+    b.disabled = no.has(playing ? 'pausing' : 'resuming');
+    const show = () => b.replaceChildren(icon(playing ? 'pause' : 'play'));
+    b.onclick = () => {
+      haptic();
+      const action = playing ? 'pause' : 'play';
+      playing = !playing; show();
+      send(action).catch(e => { playing = action === 'pause'; show(); fail(e); });
+    };
+    return b;
+  };
+  return h('div','sq-ctl',
+    btn('shuffle', tp('Shuffle'), 'shuffle', {id: String(data.shuffle !== true)}, data.shuffle === true, no.has('toggling_shuffle')),
+    btn('skip-back', tp('Previous track'), 'prev', undefined, null, no.has('skipping_prev')),
+    playButton(),
+    btn('skip-forward', tp('Next track'), 'next', undefined, null, no.has('skipping_next')),
+    btn(repeat === 'track' ? 'repeat-1' : 'repeat', tp('Repeat'), 'repeat', {id: nextRepeat}, repeat !== 'off', !nextRepeat),
+    btn('heart', t(liked ? 'w.sq.unlike' : 'w.sq.like'), liked ? 'unfavorite' : 'favorite', undefined, liked));
+}
 integrationWidget('media-queue', 'Spotify queue', 'spotify/state', (root,data,send,o)=>{
   const cover = url => spotifyCover(url, o);
   const text = (name, artist) => h('div','sq-txt', h('div','sq-name',name || ''), artist ? h('div','sq-artist',artist) : null);
@@ -1038,7 +1077,8 @@ integrationWidget('media-queue', 'Spotify queue', 'spotify/state', (root,data,se
   root.classList.add('sq');
   root.append(h('div','sq-now' + (data.playing ? ' playing' : ''), cover(cur?.image),
     h('div','sq-txt', h('div','sq-label', t(cur ? 'w.nowPlaying' : 'w.nothingPlaying')),
-      cur ? h('div','sq-name',cur.name || '') : null, cur?.artist ? h('div','sq-artist',cur.artist) : null)));
+      cur ? h('div','sq-name',cur.name || '') : null, cur?.artist ? h('div','sq-artist',cur.artist) : null),
+    cur && o.controls !== false ? spotifyButtons(data, send) : null));
   if (!data.queue?.length) { root.append(h('div','deck-empty',t('w.queueEmpty'))); return; }
   root.append(h('div','sq-head',t('w.upNext')));
   for (const item of data.queue) {

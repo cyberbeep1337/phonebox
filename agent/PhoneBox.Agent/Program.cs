@@ -251,7 +251,7 @@ app.MapGet("/api/controls/spotify/library", async (string? view, string? id, int
     Results.Json(await spotify.Library(view, id, page ?? 0, ct)));
 app.MapPost("/api/controls/spotify/action/{action}", async (string action, string? id, string? playlist, SpotifyControl spotify, ControlDeck deck, CancellationToken ct) =>
 {
-    var res = action is "play-queued" or "playlist" or "play-playlist" or "play-track"
+    var res = action is "play-queued" or "playlist" or "play-playlist" or "play-track" or "play" or "next" or "prev"
         ? await deck.RunWithMediaFocusAsync(async token =>
         {
             var result = await spotify.Act(action, id, token, playlist);
