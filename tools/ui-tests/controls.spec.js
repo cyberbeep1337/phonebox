@@ -599,11 +599,26 @@ test('Spotify queue play button sends taps in order and keeps the newest when an
 
 test('Spotify queue toggle buttons stay off after a tap until the refresh shows the new state',async({page})=>{
   await show(page,'media-queue',{},{w:6,h:6});
-  await page.evaluate(()=>{window.shuffles=[];const orig=window.fetch.bind(window);window.fetch=(url,init)=>{
-    const u=String(url);if(u.includes('/spotify/action/shuffle'))window.shuffles.push(new URL(u,location.href).searchParams.get('id'));return orig(url,init);};});
+  await page.evaluate(()=>{window.shuffles=[];const orig=window.fetch.bind(window);
+    const action=new Promise(r=>{window.releaseAction=r;}),state=new Promise(r=>{window.releaseState=r;});
+    window.fetch=async(url,init)=>{
+      const u=String(url);
+      // the shuffle and any refresh wait, so the card can't be redrawn between the steps
+      if(u.includes('/spotify/action/shuffle')){window.shuffles.push(new URL(u,location.href).searchParams.get('id'));
+        await action;const res=await orig(url,init);window.shuffled=true;return res;}
+      if(u.includes('/controls/spotify/state'))await state;
+      return orig(url,init);};});
   const shuffle=page.locator('.sq-now').getByRole('button',{name:'Shuffle',exact:true});
   await shuffle.click();
-  await shuffle.click({force:true}).catch(()=>{});
+  await expect(shuffle).toBeDisabled();
+  await shuffle.click({force:true});
+  expect(await page.evaluate(()=>window.shuffles)).toEqual(['true']);
+  // done, but not redrawn yet: still off, so a tap can't send the same toggle again
+  await page.evaluate(()=>window.releaseAction());
+  await expect.poll(()=>page.evaluate(()=>window.shuffled)).toBe(true);
+  await page.waitForTimeout(100);
+  await expect(shuffle).toBeDisabled();
+  await page.evaluate(()=>window.releaseState());
   await expect(shuffle).toHaveAttribute('aria-pressed','true');
   await shuffle.click();
   await expect.poll(()=>page.evaluate(()=>window.shuffles)).toEqual(['true','false']);
