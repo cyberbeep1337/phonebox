@@ -978,7 +978,7 @@ function integrationWidget(type, title, endpoint, create) {
         const key = JSON.stringify(data); if (key === signature) return; signature = key;
         if (!data.connected) { empty(root, (endpoint.startsWith('plex/') ? plexText(data.error) : data.error) || tp('Connect this integration in desktop settings')); return; }
         root.replaceChildren();
-        create(root, data, (action, args) => integrationCommand(endpoint === 'obs' ? 'obs/' + action : endpoint.startsWith('plex/') ? 'plex/action/' + action : 'spotify/action/' + action, args).then(()=>{signature='';}), o);
+        create(root, data, (action, args) => integrationCommand(endpoint === 'obs' ? 'obs/' + action : endpoint.startsWith('plex/') ? 'plex/action/' + action : 'spotify/action/' + action, args).finally(()=>{signature='';}), o);
       } catch (error) { if (alive) empty(root, error.message || tp('Integration is unavailable')); }
       finally { busy = false; }
     }, destroy() { alive = false; } };
@@ -1039,7 +1039,8 @@ function spotifyButtons(root, data, send) {
     const b = h('button','sq-btn', icon(name)); b.type = 'button'; b.setAttribute('aria-label', label);
     if (pressed != null) b.setAttribute('aria-pressed', String(pressed));
     b.disabled = off;
-    b.onclick = () => { haptic(); b.disabled = true; send(action, args).catch(fail).finally(() => { b.disabled = off; }); };
+    // stays off after a success until the refresh draws the new state, so a second tap can't repeat the same toggle
+    b.onclick = () => { haptic(); b.disabled = true; send(action, args).catch(e => { b.disabled = off; fail(e); }); };
     return b;
   };
   const repeat = data.repeat === 'track' || data.repeat === 'context' ? data.repeat : 'off';
@@ -1060,8 +1061,11 @@ function spotifyButtons(root, data, send) {
       haptic();
       const action = st.playing ? 'pause' : 'play', tap = ++st.taps;
       st.playing = !st.playing; st.pending++; st.show();
-      // only the latest tap flips back; an older one failing late must not undo it
-      send(action).catch(e => { if (tap === st.taps) { st.playing = action === 'pause'; st.show(); } fail(e); })
+      // sent one after another, so Spotify gets them in tap order
+      const run = (st.chain || Promise.resolve()).then(() => send(action));
+      st.chain = run.catch(() => {});
+      // only the latest tap flips back; an older one failing must not undo it
+      run.catch(e => { if (tap === st.taps) { st.playing = action === 'pause'; st.show(); } fail(e); })
         .finally(() => { st.pending--; });
     };
     return b;
