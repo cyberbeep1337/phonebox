@@ -575,19 +575,48 @@ test('Spotify queue heart sends the song it shows',async({page})=>{
 
 test('Spotify queue play button keeps the newest tap when an older one fails late',async({page})=>{
   await show(page,'media-queue',{},{w:6,h:6});
-  await page.evaluate(()=>{window.sent=[];window.failed=false;let first=true;const orig=window.fetch.bind(window);window.fetch=async(url,init)=>{
-    const action=String(url).split('/spotify/action/')[1]?.split('?')[0];if(action)window.sent.push(action);
-    // the first pause fails only after the next two taps went through
-    if(action==='pause'&&first){first=false;await new Promise(r=>setTimeout(r,500));window.failed=true;return Response.json({ok:false,error:'Spotify is unavailable'});}
-    return orig(url,init);};});
+  await page.evaluate(()=>{window.sent=[];window.done=0;let first=true;const orig=window.fetch.bind(window);
+    window.failFirst=null;const held=new Promise(r=>{window.failFirst=r;});
+    window.fetch=async(url,init)=>{
+      const action=String(url).split('/spotify/action/')[1]?.split('?')[0];if(action)window.sent.push(action);
+      // the first pause fails only when the test lets it, after the later taps went through
+      if(action==='pause'&&first){first=false;await held;return Response.json({ok:false,error:'Spotify is unavailable'});}
+      const res=await orig(url,init);if(action)window.done++;return res;};});
   const play=page.locator('.sq-now').getByRole('button',{name:'Play or pause',exact:true});
   await play.click();
   await play.click();
   await play.click();
-  await expect.poll(()=>page.evaluate(()=>window.failed)).toBe(true);
+  await expect.poll(()=>page.evaluate(()=>window.done)).toBe(2);
+  await page.evaluate(()=>window.failFirst());
+  // the toast comes right after the failed tap is handled
+  await expect(page.locator('.toast').filter({hasText:'Spotify is unavailable'})).toBeVisible();
   // the last tap paused, so the next one plays
   await play.click();
   await expect.poll(()=>page.evaluate(()=>window.sent)).toEqual(['pause','play','pause','play']);
+});
+
+test('Spotify queue play button keeps a pending tap when a refresh rebuilds it',async({page})=>{
+  await show(page,'media-queue',{},{w:6,h:6});
+  await page.evaluate(()=>{window.sent=[];let n=0;const orig=window.fetch.bind(window);
+    window.releasePause=null;const held=new Promise(r=>{window.releasePause=r;});
+    window.fetch=async(url,init)=>{
+      const u=String(url),action=u.split('/spotify/action/')[1]?.split('?')[0];if(action)window.sent.push(action);
+      if(action==='pause'){await held;return orig(url,init);}
+      const res=await orig(url,init);
+      if(!u.includes('/controls/spotify/state'))return res;
+      // a new payload each read, so every poll rebuilds the card; Spotify still says playing
+      const d=await res.json();return Response.json({...d,poll:++n});};});
+  const card=page.locator('.sq-now');
+  const play=card.getByRole('button',{name:'Play or pause',exact:true});
+  await expect(play.locator('svg')).toHaveAttribute('data-icon','pause');
+  await play.click();
+  await play.evaluate(b=>{b.dataset.old='1';});
+  await expect(card.locator('button[aria-label="Play or pause"]:not([data-old])')).toHaveCount(1);
+  // rebuilt while the pause is on its way: it still shows the tapped state, so the next tap plays
+  await expect(play.locator('svg')).toHaveAttribute('data-icon','play');
+  await play.click();
+  await page.evaluate(()=>window.releasePause());
+  await expect.poll(()=>page.evaluate(()=>window.sent)).toEqual(['pause','play']);
 });
 
 test('Spotify queue player buttons can be turned off',async({page})=>{

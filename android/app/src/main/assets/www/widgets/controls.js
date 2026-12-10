@@ -1033,7 +1033,7 @@ function spotifyCover(url, o) {
 }
 // Player buttons in the Now playing card; each tap goes to Spotify, and the next read shows the new state.
 // A button Spotify won't take right now (shuffle while a radio plays, for one) is disabled.
-function spotifyButtons(data, send) {
+function spotifyButtons(root, data, send) {
   const no = new Set(Array.isArray(data.disallows) ? data.disallows : []);
   const btn = (name, label, action, args, pressed, off = false) => {
     const b = h('button','sq-btn', icon(name)); b.type = 'button'; b.setAttribute('aria-label', label);
@@ -1050,16 +1050,19 @@ function spotifyButtons(data, send) {
   const liked = data.liked === true;
   // flips on the tap like Now playing does, so a quick second tap sends the other command, and flips back if refused
   const playButton = () => {
-    let playing = data.playing === true, taps = 0;
-    const b = h('button','sq-btn', icon(playing ? 'pause' : 'play')); b.type = 'button'; b.setAttribute('aria-label', tp('Play or pause'));
-    b.disabled = no.has(playing ? 'pausing' : 'resuming');
-    const show = () => b.replaceChildren(icon(playing ? 'pause' : 'play'));
+    // kept on the widget, so a refresh while a tap is still on its way doesn't forget it
+    const st = root.sqPlay ||= { taps: 0, pending: 0, playing: false };
+    if (!st.pending) st.playing = data.playing === true;
+    const b = h('button','sq-btn', icon(st.playing ? 'pause' : 'play')); b.type = 'button'; b.setAttribute('aria-label', tp('Play or pause'));
+    b.disabled = no.has(st.playing ? 'pausing' : 'resuming');
+    st.show = () => b.replaceChildren(icon(st.playing ? 'pause' : 'play'));
     b.onclick = () => {
       haptic();
-      const action = playing ? 'pause' : 'play', tap = ++taps;
-      playing = !playing; show();
+      const action = st.playing ? 'pause' : 'play', tap = ++st.taps;
+      st.playing = !st.playing; st.pending++; st.show();
       // only the latest tap flips back; an older one failing late must not undo it
-      send(action).catch(e => { if (tap === taps) { playing = action === 'pause'; show(); } fail(e); });
+      send(action).catch(e => { if (tap === st.taps) { st.playing = action === 'pause'; st.show(); } fail(e); })
+        .finally(() => { st.pending--; });
     };
     return b;
   };
@@ -1079,7 +1082,7 @@ integrationWidget('media-queue', 'Spotify queue', 'spotify/state', (root,data,se
   root.append(h('div','sq-now' + (data.playing ? ' playing' : ''), cover(cur?.image),
     h('div','sq-txt', h('div','sq-label', t(cur ? 'w.nowPlaying' : 'w.nothingPlaying')),
       cur ? h('div','sq-name',cur.name || '') : null, cur?.artist ? h('div','sq-artist',cur.artist) : null),
-    cur && o.controls !== false ? spotifyButtons(data, send) : null));
+    cur && o.controls !== false ? spotifyButtons(root, data, send) : null));
   if (!data.queue?.length) { root.append(h('div','deck-empty',t('w.queueEmpty'))); return; }
   root.append(h('div','sq-head',t('w.upNext')));
   for (const item of data.queue) {
